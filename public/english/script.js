@@ -92,11 +92,159 @@ function shuffleArray(arr) {
   return copy;
 }
 
+const typingAudioTemplate = typeof Audio !== "undefined" ? new Audio("typing.mp3") : null;
+if (typingAudioTemplate) typingAudioTemplate.preload = "auto";
+let audioCtx = null;
+
+function playTypingSound() {
+  if (!typingAudioTemplate) return;
+  try {
+    const sfx = typingAudioTemplate.cloneNode();
+    sfx.volume = 0.55;
+    sfx.play().catch(() => {});
+  } catch {
+    // Ignore audio playback errors
+  }
+}
+
+function playSuccessTing() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+
+    const now = audioCtx.currentTime;
+    const notes = [1046.5, 1318.51]; // C6 -> E6
+    notes.forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.08 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.34);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + idx * 0.08 + 0.36);
+    });
+  } catch {
+    // Ignore Web Audio errors
+  }
+}
+
+const VOICE_STORAGE_KEY = "cyber_lex_voice_uri_v1";
+let preferredFemaleVoice = null;
+let savedVoiceURI = (() => {
+  try {
+    return localStorage.getItem(VOICE_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+})();
+
+const voiceSelect = document.getElementById("voiceSelect");
+const testVoiceBtn = document.getElementById("testVoiceBtn");
+
+function getEnglishVoices() {
+  if (!("speechSynthesis" in window)) return [];
+  const voices = window.speechSynthesis.getVoices() || [];
+  return voices
+    .filter(v => /^en[-_]/i.test(v.lang) || v.lang.toLowerCase() === "en")
+    .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
+}
+
+function selectFemaleEnglishVoice() {
+  const enVoices = getEnglishVoices();
+  if (enVoices.length === 0) return null;
+
+  const femalePattern = /female|zira|aria|jenny|ava|emma|michelle|ana|samantha|victoria|karen|moira|tessa|fiona|serena|hazel|susan|libby|sonia|natasha|google us english|google uk english female/i;
+  const malePattern = /\bmale\b|david|mark|george|ryan|guy|daniel|alex|fred|thomas|oliver|christopher|andrew|brian|eric|steffan|roger/i;
+
+  const pick =
+    enVoices.find(v => /^en-US/i.test(v.lang) && femalePattern.test(v.name) && !malePattern.test(v.name)) ||
+    enVoices.find(v => femalePattern.test(v.name) && !malePattern.test(v.name)) ||
+    enVoices.find(v => /^en-US/i.test(v.lang) && !malePattern.test(v.name)) ||
+    enVoices.find(v => !malePattern.test(v.name)) ||
+    enVoices[0];
+
+  preferredFemaleVoice = pick || null;
+  return preferredFemaleVoice;
+}
+
+function populateVoiceSelect() {
+  if (!voiceSelect) return;
+  const enVoices = getEnglishVoices();
+  voiceSelect.innerHTML = `<option value="">Tự động (Ưu tiên giọng nữ)</option>`;
+
+  enVoices.forEach(v => {
+    const opt = document.createElement("option");
+    opt.value = v.voiceURI;
+    opt.textContent = `${v.name} (${v.lang})`;
+    voiceSelect.appendChild(opt);
+  });
+
+  if (savedVoiceURI && enVoices.some(v => v.voiceURI === savedVoiceURI)) {
+    voiceSelect.value = savedVoiceURI;
+  } else {
+    voiceSelect.value = "";
+  }
+}
+
+function getSelectedVoice() {
+  const enVoices = getEnglishVoices();
+  if (savedVoiceURI) {
+    const exact = enVoices.find(v => v.voiceURI === savedVoiceURI);
+    if (exact) return exact;
+  }
+  return preferredFemaleVoice || selectFemaleEnglishVoice();
+}
+
+if ("speechSynthesis" in window) {
+  const refreshVoices = () => {
+    selectFemaleEnglishVoice();
+    populateVoiceSelect();
+  };
+  refreshVoices();
+  if ("onvoiceschanged" in window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = refreshVoices;
+  }
+}
+
+if (voiceSelect) {
+  voiceSelect.addEventListener("change", () => {
+    savedVoiceURI = voiceSelect.value;
+    try {
+      if (savedVoiceURI) localStorage.setItem(VOICE_STORAGE_KEY, savedVoiceURI);
+      else localStorage.removeItem(VOICE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+}
+
+if (testVoiceBtn) {
+  testVoiceBtn.addEventListener("click", () => {
+    speakWord(currentWordObj ? currentWordObj.word : "Negotiate the contract");
+  });
+}
+
 function speakWord(word) {
   if (!("speechSynthesis" in window) || !word) return;
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(word);
-  utter.lang = "en-US";
+  const voice = getSelectedVoice();
+  if (voice) {
+    utter.voice = voice;
+    utter.lang = voice.lang || "en-US";
+    utter.pitch = 1.0;
+  } else {
+    utter.lang = "en-US";
+    utter.pitch = 1.1;
+  }
   utter.rate = 0.9;
   window.speechSynthesis.speak(utter);
 }
@@ -268,6 +416,7 @@ function renderBoard() {
     slotEl.addEventListener("click", () => {
       if (isSolved) return;
       if (slots[index] !== null) {
+        playTypingSound();
         slots[index] = null;
         hintedSlots[index] = false;
       }
@@ -318,6 +467,7 @@ function moveToNextEmptySlot(fromIndex) {
 
 function placeTile(tileId) {
   if (isSolved || slots.includes(tileId)) return;
+  playTypingSound();
   slots[activeSlot] = tileId;
   hintedSlots[activeSlot] = false;
   activeSlot = moveToNextEmptySlot(activeSlot);
@@ -342,7 +492,9 @@ function checkAnswer() {
     feedbackText.textContent = `Chính xác! "${currentWordObj.word}"`;
     nextBtn.textContent = currentIndex === sessionWords.length - 1 ? "Xem kết quả →" : "Câu tiếp theo →";
     feedbackBar.classList.add("show");
-    speakWord(currentWordObj.word);
+    playSuccessTing();
+    const wordToSpeak = currentWordObj.word;
+    setTimeout(() => speakWord(wordToSpeak), 260);
   } else {
     slotsContainer.classList.add("shake");
     const slotEls = slotsContainer.querySelectorAll(".slot");
@@ -357,40 +509,67 @@ function checkAnswer() {
 function useHint() {
   if (hintsLeft <= 0 || isSolved) return;
   const { upperWord } = currentWordMeta;
+  const totalLen = upperWord.length;
 
-  let targetIdx = activeSlot;
-  const currentChar = slots[targetIdx] !== null ? tiles.find(t => t.id === slots[targetIdx]).char : null;
-  if (currentChar === upperWord[targetIdx]) {
-    targetIdx = slots.findIndex((id, idx) => {
-      const ch = id !== null ? tiles.find(t => t.id === id).char : null;
-      return ch !== upperWord[idx];
-    });
+  const hintsUsedAfterThis = 2 - hintsLeft + 1;
+  const targetFraction = hintsUsedAfterThis === 1 ? 1 / 3 : 2 / 3;
+  const targetTotalRevealed = Math.max(1, Math.round(totalLen * targetFraction));
+
+  const isSlotCorrect = (idx) => {
+    const id = slots[idx];
+    if (id === null) return false;
+    const tile = tiles.find(t => t.id === id);
+    return tile && tile.char === upperWord[idx];
+  };
+
+  const correctIndices = [];
+  const remainingIndices = [];
+  for (let i = 0; i < totalLen; i++) {
+    if (isSlotCorrect(i)) correctIndices.push(i);
+    else remainingIndices.push(i);
   }
-  if (targetIdx === -1) return;
 
-  const neededChar = upperWord[targetIdx];
-  slots[targetIdx] = null;
+  if (remainingIndices.length === 0) return;
 
-  let matchingTile = tiles.find(t => t.char === neededChar && !slots.includes(t.id));
-  if (!matchingTile) {
-    const wrongSlotIdx = slots.findIndex((id, idx) => {
-      if (id === null) return false;
-      const t = tiles.find(tile => tile.id === id);
-      return t.char === neededChar && upperWord[idx] !== neededChar;
-    });
-    if (wrongSlotIdx !== -1) {
-      const tileId = slots[wrongSlotIdx];
-      slots[wrongSlotIdx] = null;
-      matchingTile = tiles.find(t => t.id === tileId);
+  const needToReveal = Math.min(
+    remainingIndices.length,
+    Math.max(1, targetTotalRevealed - correctIndices.length)
+  );
+
+  const chosenIndices = shuffleArray(remainingIndices).slice(0, needToReveal);
+  let revealedAny = false;
+
+  for (const targetIdx of chosenIndices) {
+    const neededChar = upperWord[targetIdx];
+    slots[targetIdx] = null;
+
+    let matchingTile = tiles.find(t => t.char === neededChar && !slots.includes(t.id));
+    if (!matchingTile) {
+      const wrongSlotIdx = slots.findIndex((id, idx) => {
+        if (id === null) return false;
+        const t = tiles.find(tile => tile.id === id);
+        return t.char === neededChar && upperWord[idx] !== neededChar;
+      });
+      if (wrongSlotIdx !== -1) {
+        const tileId = slots[wrongSlotIdx];
+        slots[wrongSlotIdx] = null;
+        hintedSlots[wrongSlotIdx] = false;
+        matchingTile = tiles.find(t => t.id === tileId);
+      }
+    }
+
+    if (matchingTile) {
+      slots[targetIdx] = matchingTile.id;
+      hintedSlots[targetIdx] = true;
+      revealedAny = true;
     }
   }
 
-  if (matchingTile) {
-    slots[targetIdx] = matchingTile.id;
-    hintedSlots[targetIdx] = true;
+  if (revealedAny) {
     hintsLeft--;
     usedHintThisWord = true;
-    activeSlot = moveToNextEmptySlot(targetIdx);
+    const firstEmpty = slots.indexOf(null);
+    activeSlot = firstEmpty !== -1 ? firstEmpty : Math.min(activeSlot, totalLen - 1);
     renderBoard();
     checkAnswer();
   }
@@ -398,24 +577,31 @@ function useHint() {
 
 function deleteOne() {
   if (isSolved) return;
+  let deleted = false;
   if (slots[activeSlot] !== null) {
     slots[activeSlot] = null;
     hintedSlots[activeSlot] = false;
+    deleted = true;
   } else {
     for (let i = activeSlot - 1; i >= 0; i--) {
       if (slots[i] !== null) {
         slots[i] = null;
         hintedSlots[i] = false;
         activeSlot = i;
+        deleted = true;
         break;
       }
     }
   }
+  if (deleted) playTypingSound();
   renderBoard();
 }
 
 function clearAll() {
   if (isSolved) return;
+  if (slots.some(id => id !== null)) {
+    playTypingSound();
+  }
   slots.fill(null);
   hintedSlots.fill(false);
   activeSlot = 0;
@@ -805,7 +991,7 @@ function renderVocabList() {
     wordEl.textContent = item.word + " ";
 
     const topicEl = document.createElement("span");
-    topicEl.style.color = "var(--blue-bright)";
+    topicEl.style.color = "var(--cyan)";
     topicEl.style.fontSize = "0.8rem";
     topicEl.textContent = `[${item.topic || "Chung"}]`;
 
@@ -847,6 +1033,7 @@ modalTopicFilter.addEventListener("change", renderVocabList);
 
 document.getElementById("menuBtn").addEventListener("click", () => {
   importStatus.textContent = "";
+  populateVoiceSelect();
   renderVocabList();
   vocabModal.classList.add("open");
 });
